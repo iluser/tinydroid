@@ -2,6 +2,7 @@
 
 - [Windows](#windows)
 - [Linux](#linux)
+- [The screen through a reverse proxy](#the-screen-through-a-reverse-proxy)
 - [Browser](#browser)
 - [Installing apps](#installing-apps)
 - [Developing with adb](#developing-with-adb)
@@ -55,6 +56,43 @@ On a computer without a display, with 0.11.5 and older versions, or if you prefe
 Files that you drop on the page go to the Download folder of the device, APKs are installed. What you copy into `storage/data/app` is installed as well. `storage` is made next to the program, or at the top of the source tree if the program was started from `target`.
 
 With `--serve`, apps have no network unless you say `--net`.
+
+### The screen through a reverse proxy
+
+The page of `--serve` is meant for this computer only, and Tinydroid keeps it that way: it listens on localhost, and it answers only requests whose `Host` is `localhost`, `127.0.0.1` or `[::1]`. The WebSocket that carries the screen also has to come from `http://` and that same host. Anything else gets a 404. That is a guard against DNS rebinding, where a page from the internet talks to programs on your computer through your browser, and it is not a bug.
+
+So a reverse proxy under your own domain, `https://android.example.com` say, gets a 404 as well, and even past that the page would open its WebSocket as `ws://`, which a browser refuses on an `https://` page. If you still want the screen on another computer of yours, the proxy has to do three things, and a fourth thing is on you:
+
+- Pass the requests on to Tinydroid on localhost, with `Host` rewritten to `localhost:8080` (or the port you chose) and `Origin` rewritten to `http://localhost:8080`, so that Tinydroid sees the local request it expects.
+- Rewrite `ws://` to `wss://` in the page, so that the WebSocket is as encrypted as the page.
+- Pass the WebSocket upgrade through.
+- **Ask who is knocking, before anything is passed on.** The page has no sign-in of its own. Whoever reaches it sees the screen, taps, types, drops files and installs apps, as if they sat at the computer. Authentication in front of the proxy is not optional, and a domain that only you know is not authentication. The same goes for `adb`: its port asks for no key either, so do not pass it on at all.
+
+With nginx, on the same computer as Tinydroid, that is:
+
+    server {
+        listen 443 ssl;
+        server_name android.example.com;
+        ssl_certificate     /etc/nginx/android.example.com.crt;
+        ssl_certificate_key /etc/nginx/android.example.com.key;
+
+        auth_basic "Tinydroid";
+        auth_basic_user_file /etc/nginx/.htpasswd;
+
+        location / {
+            proxy_pass http://127.0.0.1:8080;
+            proxy_http_version 1.1;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_set_header Host localhost:8080;
+            proxy_set_header Origin http://localhost:8080;
+            proxy_set_header Accept-Encoding "";
+            sub_filter "'ws://" "'wss://";
+            sub_filter_once off;
+        }
+    }
+
+Another proxy, or a tunnel that ends on this computer, works the same way as long as it rewrites the two headers and the `ws://`, and as long as it asks for a sign-in first. This is a way around a guard that is there on purpose, not remote access that Tinydroid supports: if a later version changes the page or the guard, the proxy may stop working, and that is then not a bug either.
 
 ## Browser
 
